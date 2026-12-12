@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Edit quiz · QuizDrop</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="inner">
+      <a class="logo" href="/"><span class="logo-mark">Q</span>QuizDrop</a>
+      <a class="btn ghost" id="back">← All quizzes</a>
+    </div>
+  </header>
+
+  <main class="wrap narrow">
+    <div class="row spread" style="margin-bottom:8px">
+      <h1 id="heading" style="margin:0">Loading…</h1>
+      <label class="switch" title="Students can only open the quiz when it is live">
+        <input type="checkbox" id="published"><span class="track"></span><span id="pubLabel">Draft</span>
+      </label>
+    </div>
+
+    <div class="card row" style="margin:12px 0 20px; padding:14px 16px">
+      <span class="small muted" style="font-weight:600">Student link</span>
+      <div class="copybox" style="flex:1; min-width:220px"><code id="studentUrl"></code></div>
+      <button class="btn" id="copyStudent">Copy</button>
+      <a class="btn ghost" id="openStudent" target="_blank">Open ↗</a>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" data-tab="edit">Edit questions</button>
+      <button class="tab" data-tab="results">Results <span id="attemptCount" class="badge" style="margin-left:4px">0</span></button>
+    </div>
+
+    <!-- EDIT -->
+    <section id="tab-edit" class="stack">
+      <div class="card stack">
+        <label class="field"><span>Quiz title</span><input type="text" id="title" maxlength="300"></label>
+        <label class="field"><span>Instructions for students (optional)</span><textarea id="description" rows="2"></textarea></label>
+        <label class="field" style="max-width:220px"><span>Time limit (minutes)</span><input type="number" id="time" min="1" max="300"></label>
+      </div>
+      <div id="questions" class="stack"></div>
+      <button class="btn" id="addQ">+ Add question</button>
+      <div class="savebar">
+        <div class="row spread">
+          <span class="small muted" id="saveState">All changes saved</span>
+          <div class="row">
+            <button class="btn ghost danger" id="del">Delete quiz</button>
+            <button class="btn primary" id="save">Save changes</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RESULTS -->
+    <section id="tab-results" class="stack hidden">
+      <div class="grid grid-4" id="tiles"></div>
+      <div class="card stack" id="topicsCard">
+        <h3>By topic</h3>
+        <div id="topics"></div>
+      </div>
+      <div class="card stack">
+        <h3>By question</h3>
+        <div class="table-wrap"><table><thead><tr><th>#</th><th>Question</th><th style="width:30%">Correct</th><th>Most common wrong answer</th></tr></thead><tbody id="qstats"></tbody></table></div>
+      </div>
+      <div class="card stack">
+        <div class="row spread"><h3 style="margin:0">Students</h3>
+          <div class="row"><button class="btn" id="refresh">Refresh</button><button class="btn" id="csv">Download CSV</button></div></div>
+        <div class="table-wrap"><table><thead><tr><th>Rank</th><th>Name</th><th>Score</th><th>Time</th><th>Submitted</th></tr></thead><tbody id="students"></tbody></table></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/common.js"></script>
+  <script>
+    const [, key, , quizId] = pathParts();
+    const base = "/api/w/" + key + "/quiz/" + quizId;
+    const studentUrl = location.origin + "/q/" + quizId;
+    let quiz = null, dirty = false, lastResults = null;
+
+    document.getElementById("back").href = "/w/" + key;
+    document.getElementById("studentUrl").textContent = studentUrl;
+    document.getElementById("openStudent").href = "/q/" + quizId;
+    document.getElementById("copyStudent").onclick = () => copyText(studentUrl, "Student link");
+
+    function setDirty(d) {
+      dirty = d;
+      const s = document.getElementById("saveState");
+      s.textContent = d ? "Unsaved changes" : "All changes saved";
+      s.style.color = d ? "var(--bad)" : "";
+    }
+    window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+
+    function renderHeader() {
+      document.getElementById("heading").textContent = quiz.title;
+      document.title = quiz.title + " · QuizDrop";
+      document.getElementById("published").checked = quiz.published;
+      document.getElementById("pubLabel").textContent = quiz.published ? "Live" : "Draft";
+      document.getElementById("attemptCount").textContent = quiz.attempt_count;
+    }
+
+    function renderForm() {
+      document.getElementById("title").value = quiz.title;
+      document.getElementById("description").value = quiz.description || "";
+      document.getElementById("time").value = quiz.time_limit_minutes;
+      renderQuestions();
+    }
+
+    function renderQuestions() {
+      const box = document.getElementById("questions");
+      box.innerHTML = quiz.questions.map((q, i) => `
+        <div class="card qcard stack" data-i="${i}">
+          <div class="row spread">
+            <span class="qnum">Question ${i + 1}</span>
+            <div class="row" style="gap:4px">
+              <button class="btn ghost" data-act="up" ${i === 0 ? "disabled" : ""} title="Move up">↑</button>
+              <button class="btn ghost" data-act="down" ${i === quiz.questions.length - 1 ? "disabled" : ""} title="Move down">↓</button>
+              <button class="btn ghost danger" data-act="remove" title="Delete question">Delete</button>
+            </div>
+          </div>
+          <textarea data-f="text" rows="2">${esc(q.text)}</textarea>
+          <div>
+            <span class="small muted">Tick the correct answer</span>
+            ${q.options.map((o, j) => `
+              <div class="opt-row ${j === q.correct_index ? "correct" : ""}">
+                <input type="radio" name="c${i}" data-correct="${j}" ${j === q.correct_index ? "checked" : ""}>
+                <input type="text" data-opt="${j}" value="${esc(o)}" placeholder="Option ${letter(j)}">
+                <button class="btn ghost" data-act="delopt" data-j="${j}" ${q.options.length <= 2 ? "disabled" : ""} title="Remove option">✕</button>
+              </div>`).join("")}
+            ${q.options.length < 6 ? `<button class="btn ghost small" data-act="addopt" style="margin-top:8px">+ Add option</button>` : ""}
+          </div>
+          <div class="grid grid-2">
+            <label class="field"><span>Explanation (shown after submit)</span><input type="text" data-f="explanation" value="${esc(q.explanation)}"></label>
+            <label class="field"><span>Topic</span><input type="text" data-f="topic" value="${esc(q.topic)}" placeholder="e.g. Second law"></label>
+          </div>
+        </div>`).join("");
+    }
+
+    // Edits update the in-memory quiz; Save sends everything.
+    const qbox = document.getElementById("questions");
+    qbox.addEventListener("input", e => {
+      const card = e.target.closest(".qcard"); if (!card) return;
+      const q = quiz.questions[+card.dataset.i];
+      if (e.target.dataset.f) q[e.target.dataset.f] = e.target.value;
+      if (e.target.dataset.opt !== undefined) q.options[+e.target.dataset.opt] = e.target.value;
+      setDirty(true);
+    });
+    qbox.addEventListener("change", e => {
+      if (e.target.dataset.correct === undefined) return;
+      const card = e.target.closest(".qcard");
+      quiz.questions[+card.dataset.i].correct_index = +e.target.dataset.correct;
+      card.querySelectorAll(".opt-row").forEach((r, j) => r.classList.toggle("correct", j === +e.target.dataset.correct));
+      setDirty(true);
+    });
+    qbox.addEventListener("click", e => {
+      const b = e.target.closest("[data-act]"); if (!b) return;
+      const i = +b.closest(".qcard").dataset.i, qs = quiz.questions, q = qs[i];
+      const act = b.dataset.act;
+      if (act === "up") [qs[i - 1], qs[i]] = [qs[i], qs[i - 1]];
+      if (act === "down") [qs[i + 1], qs[i]] = [qs[i], qs[i + 1]];
+      if (act === "remove") { if (qs.length === 1) return toast("A quiz needs at least one question"); qs.splice(i, 1); }
+      if (act === "addopt") q.options.push("");
+      if (act === "delopt") {
+        const j = +b.dataset.j; q.options.splice(j, 1);
+        if (q.correct_index === j) q.correct_index = 0; else if (q.correct_index > j) q.correct_index--;
+      }
+      setDirty(true); renderQuestions();
+    });
+
+    document.getElementById("addQ").onclick = () => {
+      quiz.questions.push({ text: "", options: ["", "", "", ""], correct_index: 0, explanation: "", topic: "" });
+      setDirty(true); renderQuestions();
+      qbox.lastElementChild.querySelector("textarea").focus();
+    };
+    ["title", "description", "time"].forEach(id => document.getElementById(id).addEventListener("input", () => setDirty(true)));
+
+    async function save(extra = {}) {
+      const payload = {
+        title: document.getElementById("title").value,
+        description: document.getElementById("description").value,
+        time_limit_minutes: +document.getElementById("time").value || 15,
+        questions: quiz.questions,
+        ...extra,
+      };
+      const btn = document.getElementById("save"); btn.disabled = true;
+      try {
+        quiz = await api("PUT", base, payload);
+        setDirty(false); renderHeader(); renderForm();
+        toast(extra.published === true ? "Published. Share the student link!" : extra.published === false ? "Moved back to draft" : "Saved");
+        return true;
+      } catch (e) {
+        toast(e.message); return false;
+      } finally { btn.disabled = false; }
+    }
+    document.getElementById("save").onclick = () => save();
+    document.getElementById("published").onchange = async e => {
+      const ok = await save({ published: e.target.checked });
+      if (!ok) e.target.checked = !e.target.checked;
+    };
+    document.getElementById("del").onclick = async () => {
+      if (!confirm("Delete this quiz and all its results? This can't be undone.")) return;
+      await api("DELETE", base); dirty = false; location.href = "/w/" + key;
+    };
+
+    // ---------- results ----------
+    function pctBar(p) {
+      if (p == null) return `<span class="muted small">no answers yet</span>`;
+      const cls = p < 40 ? "low" : p < 70 ? "mid" : "";
+      return `<div class="row" style="gap:8px; flex-wrap:nowrap"><div class="bar ${cls}" style="flex:1; min-width:60px"><i style="width:${p}%"></i></div><b class="small">${p}%</b></div>`;
+    }
+    async function loadResults() {
+      const r = await api("GET", base + "/results");
+      lastResults = r;
+      document.getElementById("attemptCount").textContent = r.attempt_count;
+      const pc = v => v == null ? "–" : v + "%";
+      document.getElementById("tiles").innerHTML = [
+        ["Attempts", r.attempt_count], ["Class average", pc(r.average_percent)],
+        ["Highest", pc(r.highest_percent)], ["Lowest", pc(r.lowest_percent)],
+      ].map(([l, v]) => `<div class="card stat-tile"><div class="num">${v}</div><div class="lbl">${l}</div></div>`).join("");
+      document.getElementById("topicsCard").classList.toggle("hidden", !r.topics.length);
+      document.getElementById("topics").innerHTML = r.topics.map(t =>
+        `<div style="margin-bottom:10px"><div class="small" style="font-weight:600">${esc(t.topic)}</div>${pctBar(t.percent_correct)}</div>`).join("");
+      document.getElementById("qstats").innerHTML = r.questions.map(q => `<tr>
+        <td>${q.number}</td><td>${esc(q.text)}<div class="small muted">Answer: ${esc(q.correct_answer)}</div></td>
+        <td>${pctBar(q.percent_correct)}</td><td class="small">${q.most_common_wrong_answer ? esc(q.most_common_wrong_answer) : "–"}</td></tr>`).join("");
+      document.getElementById("students").innerHTML = r.students.length ? r.students.map((s, i) => `<tr>
+        <td>${i + 1}</td><td><b>${esc(s.name)}</b></td><td>${s.score}/${s.total} <span class="muted small">(${s.percent}%)</span></td>
+        <td>${fmtSecs(s.seconds_taken)}</td><td class="small muted">${fmtDate(s.submitted_at)}</td></tr>`).join("")
+        : `<tr><td colspan="5" class="muted">No attempts yet. Publish the quiz and share the student link.</td></tr>`;
+    }
+    document.getElementById("refresh").onclick = () => loadResults().then(() => toast("Updated"));
+    document.getElementById("csv").onclick = () => {
+      if (!lastResults) return;
+      const rows = [["Rank", "Name", "Score", "Total", "Percent", "Seconds", "Submitted"]]
+        .concat(lastResults.students.map((s, i) => [i + 1, s.name, s.score, s.total, s.percent, s.seconds_taken ?? "", s.submitted_at]));
+      const csv = rows.map(r => r.map(v => '"' + String(v).replace(/"/g, '""') + '"').join(",")).join("\n");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+      a.download = (quiz.title || "results").replace(/[^\w\- ]+/g, "") + " results.csv";
+      a.click();
+    };
+
+    let poll = null;
+    window.addEventListener("hashchange", () => {
+      if (location.hash === "#results") document.querySelector('[data-tab="results"]').click();
+    });
+    document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
+      document.querySelectorAll(".tab").forEach(x => x.classList.toggle("active", x === t));
+      const res = t.dataset.tab === "results";
+      document.getElementById("tab-edit").classList.toggle("hidden", res);
+      document.getElementById("tab-results").classList.toggle("hidden", !res);
+      clearInterval(poll);
+      if (res) { loadResults(); poll = setInterval(loadResults, 15000); }
+    });
+
+    (async () => {
+      try {
+        quiz = await api("GET", base);
+        renderHeader(); renderForm();
+        if (location.hash === "#results") document.querySelector('[data-tab="results"]').click();
+      } catch (e) {
+        document.querySelector("main").innerHTML = `<div class="card"><h2>Quiz not found</h2><p class="muted">It may have been deleted. <a href="/w/${key}">Back to your quizzes</a></p></div>`;
+      }
+    })();
+  </script>
+</body>
+</html>

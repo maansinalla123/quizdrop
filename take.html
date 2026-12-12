@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quiz · QuizDrop</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="inner">
+      <span class="logo"><span class="logo-mark">Q</span>QuizDrop</span>
+      <div class="row hidden" id="liveBar" style="gap:10px">
+        <span class="small muted" id="answered"></span>
+        <span class="timer" id="timer">--:--</span>
+      </div>
+    </div>
+    <div class="progress hidden" id="progressWrap"><i id="progress"></i></div>
+  </header>
+
+  <main class="wrap narrow" id="main"><div class="card muted">Loading…</div></main>
+
+  <script src="/static/common.js"></script>
+  <script>
+    const quizId = pathParts()[1];
+    const storeKey = "quizdrop:" + quizId;
+    const main = document.getElementById("main");
+    let quiz, state, tick, submitting = false;
+
+    function saveState() { try { sessionStorage.setItem(storeKey, JSON.stringify(state)); } catch (e) {} }
+    function loadState() { try { return JSON.parse(sessionStorage.getItem(storeKey)); } catch (e) { return null; } }
+
+    function startScreen() {
+      main.innerHTML = `<div class="card stack" style="text-align:center; padding:32px 24px">
+        <h1>${esc(quiz.title)}</h1>
+        ${quiz.description ? `<p class="muted">${esc(quiz.description)}</p>` : ""}
+        <div class="row" style="justify-content:center; gap:20px">
+          <span><b>${quiz.questions.length}</b> <span class="muted">questions</span></span>
+          <span><b>${quiz.time_limit_minutes}</b> <span class="muted">minutes</span></span>
+        </div>
+        <form id="startForm" class="stack" style="max-width:360px; margin:8px auto 0; text-align:left">
+          <label class="field"><span>Your name</span><input type="text" id="sname" maxlength="200" required autocomplete="name" placeholder="Full name"></label>
+          <button class="btn primary big" style="justify-content:center; width:100%">Start test</button>
+          <p class="small muted" style="margin:0; text-align:center">The timer starts when you press Start. The test submits itself when time runs out.</p>
+        </form></div>`;
+      document.getElementById("startForm").onsubmit = e => {
+        e.preventDefault();
+        state = { name: document.getElementById("sname").value.trim(), start: Date.now(), answers: {} };
+        if (!state.name) return;
+        saveState(); testScreen();
+      };
+    }
+
+    function testScreen() {
+      document.getElementById("liveBar").classList.remove("hidden");
+      document.getElementById("progressWrap").classList.remove("hidden");
+      main.innerHTML = `<div class="stack">
+        <div><h2 style="margin:0">${esc(quiz.title)}</h2><p class="muted small" style="margin:0">Answering as <b>${esc(state.name)}</b></p></div>
+        ${quiz.questions.map((q, i) => `<div class="card" data-q="${q.id}">
+          <div class="small muted" style="font-weight:700">Question ${i + 1} of ${quiz.questions.length}</div>
+          <div style="font-weight:600; font-size:1.05rem; margin-top:4px; white-space:pre-wrap">${esc(q.text)}</div>
+          ${q.options.map((o, j) => `<button type="button" class="choice ${state.answers[q.id] === j ? "selected" : ""}" data-j="${j}">
+            <span class="letter">${letter(j)}</span><span>${esc(o)}</span></button>`).join("")}
+        </div>`).join("")}
+        <button class="btn primary big" id="submit" style="justify-content:center; width:100%">Submit answers</button>
+      </div>`;
+      main.querySelectorAll("[data-q]").forEach(card => card.addEventListener("click", e => {
+        const b = e.target.closest(".choice"); if (!b) return;
+        state.answers[card.dataset.q] = +b.dataset.j; saveState();
+        card.querySelectorAll(".choice").forEach(c => c.classList.toggle("selected", c === b));
+        updateProgress();
+      }));
+      document.getElementById("submit").onclick = () => {
+        const left = quiz.questions.length - Object.keys(state.answers).length;
+        if (left > 0 && !confirm(left + " question" + (left > 1 ? "s are" : " is") + " unanswered. Submit anyway?")) return;
+        submit();
+      };
+      updateProgress();
+      tick = setInterval(updateTimer, 250); updateTimer();
+    }
+
+    function updateProgress() {
+      const n = Object.keys(state.answers).length, t = quiz.questions.length;
+      document.getElementById("answered").textContent = n + "/" + t + " answered";
+      document.getElementById("progress").style.width = (100 * n / t) + "%";
+    }
+
+    function updateTimer() {
+      const left = Math.max(0, Math.round(quiz.time_limit_minutes * 60 - (Date.now() - state.start) / 1000));
+      const el = document.getElementById("timer");
+      el.textContent = fmtSecs(left);
+      el.classList.toggle("warn", left <= 60);
+      if (left === 0) { toast("Time's up, submitting…"); submit(); }
+    }
+
+    async function submit() {
+      if (submitting) return; submitting = true; clearInterval(tick);
+      const btn = document.getElementById("submit"); if (btn) btn.disabled = true;
+      const secs = Math.min(quiz.time_limit_minutes * 60, Math.round((Date.now() - state.start) / 1000));
+      try {
+        const r = await api("POST", "/api/q/" + quizId + "/submit", { name: state.name, answers: state.answers, seconds_taken: secs });
+        sessionStorage.removeItem(storeKey);
+        resultScreen(r);
+      } catch (e) {
+        submitting = false; if (btn) btn.disabled = false; toast(e.message);
+      }
+    }
+
+    function resultScreen(r) {
+      document.getElementById("liveBar").classList.add("hidden");
+      document.getElementById("progressWrap").classList.add("hidden");
+      window.scrollTo(0, 0);
+      const p = r.percent, col = p >= 70 ? "var(--good)" : p >= 40 ? "var(--accent)" : "var(--bad)";
+      main.innerHTML = `<div class="stack">
+        <div class="card" style="text-align:center; padding:28px">
+          <div class="score-ring" style="background: radial-gradient(closest-side, #fff 78%, transparent 79%), conic-gradient(${col} ${p}%, #eceeec 0)">${r.score}/${r.total}</div>
+          <h2>${p >= 90 ? "Outstanding!" : p >= 70 ? "Great work!" : p >= 40 ? "Good effort!" : "Keep practising!"}</h2>
+          <p class="muted" style="margin:0">${esc(state.name)}, you scored ${p}%. Your teacher can see your result.</p>
+        </div>
+        <h3 style="margin-top:8px">Review your answers</h3>
+        ${r.review.map((q, i) => `<div class="card">
+          <div class="row spread"><span class="small muted" style="font-weight:700">Question ${i + 1}</span>
+            <span class="badge ${q.is_correct ? "live" : ""}" style="${q.is_correct ? "" : "background:var(--bad-soft);color:var(--bad)"}">${q.is_correct ? "Correct" : q.chosen == null ? "Not answered" : "Wrong"}</span></div>
+          <div style="font-weight:600; margin-top:4px; white-space:pre-wrap">${esc(q.text)}</div>
+          ${q.options.map((o, j) => `<div class="choice ${j === q.correct_index ? "right" : j === q.chosen ? "wrong" : ""}" style="cursor:default">
+            <span class="letter">${letter(j)}</span><span>${esc(o)}</span></div>`).join("")}
+          ${q.explanation ? `<p class="small" style="margin:12px 0 0"><b>Why:</b> ${esc(q.explanation)}</p>` : ""}
+        </div>`).join("")}
+      </div>`;
+    }
+
+    (async () => {
+      try {
+        quiz = await api("GET", "/api/q/" + quizId);
+      } catch (e) {
+        main.innerHTML = `<div class="card"><h2>Quiz not found</h2><p class="muted" style="margin:0">Check the link with your teacher.</p></div>`; return;
+      }
+      document.title = quiz.title + " · QuizDrop";
+      if (!quiz.published) {
+        main.innerHTML = `<div class="card" style="text-align:center"><h2>${esc(quiz.title)}</h2><p class="muted" style="margin:0">This quiz isn't open yet. Ask your teacher to publish it, then refresh this page.</p></div>`; return;
+      }
+      const saved = loadState();
+      if (saved && saved.name) { state = saved; testScreen(); } else startScreen();
+    })();
+  </script>
+</body>
+</html>

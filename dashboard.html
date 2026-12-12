@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard · QuizDrop</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="inner">
+      <a class="logo" href="/"><span class="logo-mark">Q</span>QuizDrop</a>
+      <span class="muted small" id="wsname"></span>
+    </div>
+  </header>
+
+  <main class="wrap stack">
+    <div id="newbanner" class="card hidden" style="border-color:var(--brand); background:var(--brand-soft)">
+      <b>Your classroom is ready.</b> Bookmark this page now. This link is your login.
+    </div>
+
+    <div class="row spread">
+      <div>
+        <h1 id="title">Your quizzes</h1>
+        <p class="muted" style="margin:0" id="subtitle"></p>
+      </div>
+      <button class="btn" id="newquiz">+ New quiz by hand</button>
+    </div>
+
+    <div class="grid grid-2" style="align-items:start">
+      <div class="stack" id="quizzes"><div class="card muted">Loading…</div></div>
+
+      <aside class="card stack">
+        <h2 style="font-size:1.15rem">Connect Claude to this classroom</h2>
+        <p class="muted small" style="margin:0">Your personal connector link. Quizzes Claude makes with it land here.</p>
+        <div class="copybox"><code id="mcpurl"></code><button class="btn" id="copymcp">Copy</button></div>
+        <ol class="howto small">
+          <li>In Claude, open <b>Settings → Connectors</b>.</li>
+          <li>Click <b>Add custom connector</b>.</li>
+          <li>Name it <b>QuizDrop</b>, paste the link above, click <b>Add</b>.</li>
+          <li>In a chat, make sure QuizDrop is switched on in the tools menu, then ask:
+            <div class="chat-bubble" style="margin-top:6px">"Make a 10-question quiz on fractions for Class 6 and put it in QuizDrop."</div>
+          </li>
+        </ol>
+        <p class="small muted" style="margin:0">Then ask Claude <i>"How did my class do on the fractions quiz?"</i> once students have taken it.</p>
+      </aside>
+    </div>
+  </main>
+
+  <script src="/static/common.js"></script>
+  <script>
+    const key = pathParts()[1];
+    document.getElementById("mcpurl").textContent = location.origin + "/w/" + key + "/mcp";
+    document.getElementById("copymcp").onclick = () => copyText(location.origin + "/w/" + key + "/mcp", "Connector link");
+    if (new URLSearchParams(location.search).get("new")) document.getElementById("newbanner").classList.remove("hidden");
+
+    function card(q) {
+      const studentUrl = location.origin + "/q/" + q.id;
+      const avg = q.average_percent == null ? "–" : q.average_percent + "%";
+      return `<div class="card quiz-card">
+        <div class="row spread"><h3 style="margin:0">${esc(q.title)}</h3>
+          <span class="badge ${q.published ? "live" : "draft"}">${q.published ? "Live" : "Draft"}</span></div>
+        <div class="stats"><span><b>${q.question_count}</b> questions</span><span><b>${q.time_limit_minutes}</b> min</span>
+          <span><b>${q.attempt_count}</b> attempts</span><span>avg <b>${avg}</b></span></div>
+        <div class="row">
+          <a class="btn primary" href="/w/${key}/quiz/${q.id}">Edit &amp; results</a>
+          <button class="btn" data-copy="${esc(studentUrl)}">Copy student link</button>
+          <a class="btn ghost" href="/q/${q.id}" target="_blank">Open ↗</a>
+        </div></div>`;
+    }
+
+    async function load() {
+      try {
+        const ws = await api("GET", "/api/w/" + key);
+        document.getElementById("wsname").textContent = ws.name;
+        document.title = ws.name + " · QuizDrop";
+        document.getElementById("subtitle").textContent = ws.is_demo
+          ? "Shared demo classroom. Anyone with this link can see and edit it."
+          : ws.name;
+        const box = document.getElementById("quizzes");
+        box.innerHTML = ws.quizzes.length ? ws.quizzes.map(card).join("")
+          : `<div class="card"><h3>No quizzes yet</h3><p class="muted" style="margin:0">Connect Claude (right) and ask it for a quiz. It will appear here.</p></div>`;
+        box.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => copyText(b.dataset.copy, "Student link"));
+      } catch (e) {
+        document.querySelector("main").innerHTML = `<div class="card"><h2>Classroom not found</h2><p class="muted">Check the link, or <a href="/">create a new classroom</a>.</p></div>`;
+      }
+    }
+    document.getElementById("newquiz").onclick = async () => {
+      const q = await api("POST", "/api/w/" + key + "/quiz", { title: "Untitled quiz" });
+      location.href = "/w/" + key + "/quiz/" + q.id;
+    };
+    load();
+  </script>
+</body>
+</html>

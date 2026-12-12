@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuizDrop: Claude writes the test, QuizDrop runs it</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="inner">
+      <a class="logo" href="/"><span class="logo-mark">Q</span>QuizDrop</a>
+      <a class="btn" href="/w/demo">Open demo classroom</a>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="hero">
+      <span class="badge live">For teachers, tutors &amp; coaching centres</span>
+      <h1 style="margin-top:14px">Claude writes the test. <em>QuizDrop runs it.</em></h1>
+      <p class="lead">Ask your own Claude for a quiz. It lands in QuizDrop, you fix anything you like, and your class gets one link.
+        Students take it on their phones with a timer, it's graded instantly, and the results wait for you here.</p>
+    </section>
+
+    <section class="grid grid-2" style="margin-top:20px; align-items:start">
+      <div class="card stack">
+        <h2>Get your classroom</h2>
+        <p class="muted">No sign-up form. Name your classroom and you get a private dashboard and your own Claude connector link.</p>
+        <form id="create" class="stack">
+          <label class="field"><span>Your name or class</span>
+            <input type="text" id="name" placeholder="e.g. Mrs. Rao, Class 9 Science" maxlength="200" required>
+          </label>
+          <button class="btn primary big" type="submit">Create my classroom →</button>
+        </form>
+        <p class="small muted">Keep the dashboard link private. It's your key, so bookmark it.</p>
+      </div>
+
+      <div class="card stack steps">
+        <h2>How it works</h2>
+        <div class="step">
+          <b>Ask Claude</b>
+          <div class="chat-bubble" style="margin-top:6px">"Make a 15-question test on Newton's laws for Class 9, 20 minutes, mixed difficulty."</div>
+        </div>
+        <div class="step"><b>Review &amp; publish</b><p class="muted small" style="margin:4px 0 0">The quiz appears in your dashboard. Edit any question, then press Publish.</p></div>
+        <div class="step"><b>Share one link</b><p class="muted small" style="margin:4px 0 0">Drop it in the class WhatsApp group. Students take the timed test on any phone.</p></div>
+        <div class="step"><b>Ask "how did my class do?"</b><p class="muted small" style="margin:4px 0 0">Scores, weak topics and common mistakes. See them here or ask Claude to explain them.</p></div>
+      </div>
+    </section>
+
+    <section class="grid grid-3" style="margin-top:24px">
+      <div class="card"><h3>No AI bill</h3><p class="muted small" style="margin:0">QuizDrop has no AI inside. Your own Claude plan does the writing. We just host, grade and remember.</p></div>
+      <div class="card"><h3>Works after the chat ends</h3><p class="muted small" style="margin:0">The test stays live for 40 students at once, and results keep coming in while you teach.</p></div>
+      <div class="card"><h3>Instant, fair grading</h3><p class="muted small" style="margin:0">Answers are checked against your answer key. Students see their score and explanations right away.</p></div>
+    </section>
+
+    <p class="footer-note">QuizDrop · built for Indian classrooms</p>
+  </main>
+
+  <script src="/static/common.js"></script>
+  <script>
+    document.getElementById("create").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const btn = e.target.querySelector("button");
+      btn.disabled = true;
+      try {
+        const ws = await api("POST", "/api/workspaces", { name: document.getElementById("name").value });
+        location.href = "/w/" + ws.key + "?new=1";
+      } catch (err) {
+        toast(err.message); btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
