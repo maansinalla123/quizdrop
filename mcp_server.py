@@ -10,7 +10,7 @@ from typing import Any
 from mcp.server.mcpserver import Context, MCPServer
 from pydantic import BaseModel, Field
 
-from . import db
+import db
 
 DEMO_WORKSPACE = os.environ.get("DEMO_WORKSPACE_KEY", "demo")
 WORKSPACE_HEADER = "x-quizdrop-workspace"

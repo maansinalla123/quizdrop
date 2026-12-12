@@ -1,4 +1,4 @@
-"""QuizDrop web app + MCP endpoint in one process.
+"""QuizDrop web app + MCP endpoint in one process (flat layout: run with `uvicorn main:app`).
 
   /                         landing page (get your own connector URL)
   /w/<workspace>            teacher dashboard
@@ -16,13 +16,13 @@ from typing import Any
 
 from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
 from starlette.routing import Mount
 
-from . import db
-from .mcp_server import DEMO_WORKSPACE, WORKSPACE_HEADER, mcp
+import db
+from mcp_server import DEMO_WORKSPACE, WORKSPACE_HEADER, mcp
 
-STATIC = Path(__file__).resolve().parent.parent / "static"
+STATIC = Path(__file__).resolve().parent  # all files sit flat in the repo root
+STATIC_FILES = {"style.css", "common.js"}
 
 # ------------------------------------------------------------------ setup
 
@@ -51,7 +51,14 @@ if not db.list_quizzes(DEMO_WORKSPACE):
 # ------------------------------------------------------------------ web app
 
 web = FastAPI(title="QuizDrop", docs_url=None, redoc_url=None)
-web.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@web.get("/static/{name}", include_in_schema=False)
+def static_file(name: str):
+    # only serve the two shared front-end files, never the Python source
+    if name not in STATIC_FILES:
+        raise HTTPException(404, "Not found")
+    return FileResponse(STATIC / name, headers={"Cache-Control": "no-cache"})
 
 
 def _page(name: str) -> FileResponse:
@@ -195,4 +202,4 @@ app = WorkspaceRouter(mcp_app)
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("app.main:app", host="0.0.0.0", port=int(os.environ.get("PORT", 8000)))
+    uvicorn.run("main:app", host="0.0.0.0", port=int(os.environ.get("PORT", 8000)))
